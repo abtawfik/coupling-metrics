@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coupling-metrics"
+version = "2.0.0"
+description = "NumPy implementations of land-atmosphere coupling metrics"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.20"]
+
+[tool.setuptools]
+packages = ["coupling_metrics"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

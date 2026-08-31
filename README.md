@@ -1,71 +1,73 @@
-#Coupling Metrics Toolkit (CoMeT)
-Contains several fortran 90 subroutines used to calculate various land-atmosphere coupling metrics.
-For more information about each metric and use of the modules go to www.coupling-metrics.com
+# Coupling Metrics
 
-## NumPy API
+`coupling_metrics` is a NumPy-only Python port of the six land-atmosphere
+coupling metrics in this repository.  The original Fortran 90 sources are
+preserved unchanged in their existing directories for provenance and direct
+comparison.
 
-The modern Python kernels live in `src/comet/metrics/numpy_metrics.py` and
-require only NumPy.  Time is always the first array axis; values may be
-arbitrary additional spatial dimensions.  Use `missing=<sentinel>` for files
-that encode missing observations as a numeric sentinel (otherwise use NaN).
+## Install and use
 
-```python
-from comet.metrics import convective_triggering, soil_moisture_memory, terrestrial_coupling
+From a checkout:
 
-# Inputs: K, kg kg-1, Pa.  Pressure in hPa is also accepted by CTP.
-ctp, hi_low = convective_triggering(t_profile, q_profile, pressure, t2m, q2m, psfc)
-
-# Inputs: (time, location); output has one value per location.
-memory_days = soil_moisture_memory(soil_moisture)
-tci = terrestrial_coupling(soil_moisture, latent_heat_flux)
+```bash
+python -m pip install -e .
+python examples/python_sample.py
 ```
 
-`mixing_diagram` accepts 2-m temperature, pressure, specific humidity, PBL
-height, sensible heat flux, latent heat flux, and the interval in seconds.  It
-returns surface, entrainment, and total sensible/latent heat components in
-W m-2; with `steps_per_day`, it also returns daily evaporative fraction.
+All public functions are available directly from the package:
 
-General use:
-The modules available are meant to facilitate use of the most common land-atmosphere coupling metrics for research purposes. The modules are currently written in Fortran 90 and are individually packaged.  The most common use is to take a given module and create a library that is usable in the desired programming language.  For example if you are using the NCAR Common Langauge (NCL) then you could perform the following actions with the files in the */ncl_portable/ folder
+```python
+import coupling_metrics as cm
 
-> WRAPIT ctp_hilow.stub ctp_hilow.f90
+ctp, hilow = cm.convective_triggering_potential(
+    temperature_profile, humidity_profile, pressure_profile,
+    temperature_2m, humidity_2m, surface_pressure,
+)
+tcp = cm.terrestrial_coupling_index(soil_moisture, latent_heat_flux)
+```
 
-This will create a file called ctp_hilow.so.  This shared object file can then be called from within your NCL script by adding lines like these:
+Arrays use `float` values and **NaN is missing by default**.  To process an
+NCL/Fortran-style numeric fill value, pass it explicitly, for example
+`missing=-99999.0`; returned unavailable values use the same fill value.
+All time-series APIs use time as axis 0.  Remaining dimensions are independent
+locations, levels, depths, or ensembles and are retained in the output.
 
-> external CTPHiLow "ctp_hilow.so"
+## Metrics and API
 
-> CTP    =  new( 1, float )
+| Metric | Function | Inputs | Return |
+| --- | --- | --- | --- |
+| Convective Triggering Potential / CTP-HiLow | `convective_triggering_potential` | profiles `(level, ...)`: temperature [K], specific humidity [kg kg-1], pressure [Pa; all-hPa profiles accepted]; 2-m temperature/humidity and surface pressure | `(ctp, hilow)`, both K |
+| Mixing diagram | `mixing_diagram` | `(time, ...)`: 2-m temperature [K], pressure [Pa], humidity [kg kg-1], PBL height [m], sensible/latent heat [W m-2], `dt` [s] | dictionary containing surface, entrainment, and total sensible/latent fluxes [W m-2] |
+| Incremental mixing diagram | `mixing_diagram_step` | Same as `mixing_diagram` | same dictionary; final time is missing because it uses the next state |
+| Legacy “with advection” variant | `mixing_diagram_with_advection` | Same as `mixing_diagram` | same six fluxes; the legacy source does not calculate an advection term |
+| Centered difference helper | `centered_difference` | one-dimensional quantity and coordinate arrays | derivative; endpoints are missing unless `endpoints=True` |
+| Terrestrial Coupling Index | `terrestrial_coupling_index` | soil moisture and dependent flux `(time, ...)` | coupling parameter in the flux's units |
+| Statistical Soil Moisture Memory | `soil_moisture_memory` | soil moisture `(time, ...)` | first lag index below the e-folding correlation threshold |
+| Heated Condensation Framework | `heated_condensation_framework` | atmospheric profiles `(level, ...)` [K, Pa, kg kg-1, m] and 2-m/surface state | dictionary of TBM [K], BCL height [m], BCL pressure [Pa], deficit [K], and energy diagnostics |
+| Relative Humidity Tendency | `relative_humidity_tendency` | profiles `(time, level)` [Pa, m, K, kg kg-1], PBL height [m], fluxes [W m-2], `dt` [s] | dictionary: `ef`, `ne`, component terms, and `drh_estimate` [% h-1] |
 
-> HILOW  =  new( 1, float )
+`mixing_diagram(..., steps_per_day=N)` additionally returns daily
+`evaporative_fraction`; `include_lcl_deficit=True` returns
+`lcl_deficit` [m].  The mixing and RH routines intentionally preserve the
+legacy staggered-time behavior: their first sample is missing.
 
-> CTPHiLow::ctp_hi_low( nlev, t, q, p, t2m , q2m , psfc, CTP, HILOW , missing )
+`soil_moisture_memory` returns a number of **samples**, not intrinsically
+days.  Use `variant="static"` (default) to retain the original 20-sample
+guard, or `variant="portable"` for the NCL-portable loop behavior.
 
-Note that you have to instantiate the output variables before you can call the routine in NCL.  A similar process can be performed in python where you create a shared object using the <b>f2py</b> command using files from the */ncl_portable/ directory.
+## Bundled sample workflow
 
+`examples/python_sample.py` loads the provided observation inputs, computes
+all six metrics, and prints the CTP/HiLow, TCI, memory, HCF threshold, mixing,
+and RH-tendency outputs.  The sample soil-memory data are hourly, so the
+example divides memory lags by 24 to print days.  Its flux fill value is
+`-99999.0`, which is explicitly passed to the TCI calculation.
 
-Below is a brief description of each metric:
+## Numerical compatibility
 
-<b>1) Convective Triggering Potential (aka CTP-HIlow or just CTP)</b>
-
-Evaluates morning atmospheric profiles to determine whether dry or wet soils are more likely to trigger convection
-
-<b>2) Mixing Diagrams</b>
-
-Uses the diurnal covariation of temperature and humidity to quantify heat and moisture fluxes into the planetary boundary layer
-
-<b>3) Terrestrial Coupling Index (aka terrestrial coupling parameter)</b>
-
-Quantifies the degree to which soil moisture variations control changes in surface energy fluxes.  Can be latent or sensible heat flux and is generally enough to apply to other surface variables such as the relationship between LAI and sensible heat flux.
-
-<b>4) Heated Condensation Framework</b>
-
-Assesses the atmospheric background state with respect to convective initiation and identifies local versus non-locally triggered moist convection.
-
-<b>5) Relative Humidity Tendency</b>
-
-Returns the contribution of surface energy fluxes, dry air entrainment, heat entrainment, and boundary layer growth to changes in top of boundary layer relative humidity.
-
-<b>6) Soil Moisture Memory (the statisitcal form)</b>
-
-Determines the timescale at which initial soil moisture anomalies are retained over time.  The lagged autocorrelation of soil moisture is used to make the determination of memory. 
-
+The port follows the static Fortran routines and their documented portable
+equivalents, including their constants, pressure interpolation, pressure
+auto-conversion for CTP, and nonstandard legacy details such as `HiLow`'s
+two-term sum.  The test suite compares all six public metrics against the
+bundled Fortran sample outputs.  When `gfortran` is installed, the suite also
+compiles and runs the original sample program in a temporary directory.
